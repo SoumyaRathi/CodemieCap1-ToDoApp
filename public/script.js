@@ -67,6 +67,13 @@ function renderTodos(data) {
     const desc = document.createElement('p');
     desc.id = 'desc';
     desc.textContent = element.description;
+    // Due date
+    let due = null;
+    if (element.dueDate) {
+      due = document.createElement('div');
+      due.className = 'todo-dueDate';
+      due.textContent = `Due: ${element.dueDate}`;
+    }
     // Timestamps
     const timestamps = document.createElement('div');
     timestamps.className = 'todo-timestamp';
@@ -91,7 +98,9 @@ function renderTodos(data) {
     toggleBtn.onclick = () => toggleComplete(element.id);
     actions.append(editBtn, deleteBtn, toggleBtn);
     // Assemble card
-    card.append(badge, title, desc, timestamps, actions);
+    card.append(badge, title, desc);
+    if (due) card.appendChild(due);
+    card.append(timestamps, actions);
     document.querySelector('.outputData').appendChild(card);
   });
   updateFilterSortFeedback();
@@ -105,6 +114,8 @@ function openCreateModal() {
   document.getElementById('edit-title').value = '';
   document.getElementById('edit-desc').value = '';
   document.getElementById('edit-completed').checked = false;
+  document.getElementById('edit-dueDate').value = '';
+  document.getElementById('todo-form-error').style.display = 'none';
   document.getElementById('completed-checkbox-field').style.display = 'none';
   const modal = document.getElementById('edit-modal');
   modal.setAttribute('aria-hidden', 'false');
@@ -120,6 +131,8 @@ function openEditModal(todo) {
   document.getElementById('edit-title').value = todo.title;
   document.getElementById('edit-desc').value = todo.description;
   document.getElementById('edit-completed').checked = todo.completed;
+  document.getElementById('edit-dueDate').value = todo.dueDate || '';
+  document.getElementById('todo-form-error').style.display = 'none';
   document.getElementById('completed-checkbox-field').style.display = '';
   const modal = document.getElementById('edit-modal');
   modal.setAttribute('aria-hidden', 'false');
@@ -255,50 +268,56 @@ document.addEventListener('DOMContentLoaded', function() {
     const title = document.getElementById('edit-title').value;
     const description = document.getElementById('edit-desc').value;
     const completed = document.getElementById('edit-completed').checked;
+    const dueDate = document.getElementById('edit-dueDate').value; // '' or 'YYYY-MM-DD'
+    const formError = document.getElementById('todo-form-error');
+    formError.style.display = 'none';
     if (!title || !description) {
       // Optionally show a message in the UI, but do not use alert
       return;
     }
-    setLoading(true);
-    if (isEditMode && editingTodoId) {
-      // Update
-      fetchWithAuth(`${API_BASE}/todos/${editingTodoId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, description, completed })
-      })
-        .then(async resp => {
-          if (!resp.ok) return;
-          const contentType = resp.headers.get('content-type');
-          if (contentType && contentType.includes('application/json')) {
-            await resp.json();
-          }
-        })
-        .then(() => {
-          closeEditModal();
-          fetchAndRenderTodos();
-        })
-        .catch(err => { console.error(err); });
-    } else {
-      // Create
-      fetchWithAuth(`${API_BASE}/todos`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, description, completed: false })
-      })
-        .then(async resp => {
-          if (!resp.ok) return;
-          const contentType = resp.headers.get('content-type');
-          if (contentType && contentType.includes('application/json')) {
-            await resp.json();
-          }
-        })
-        .then(() => {
-          closeEditModal();
-          fetchAndRenderTodos();
-        })
-        .catch(err => { console.error(err); });
+    if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+      formError.textContent = 'Invalid due date. Expected YYYY-MM-DD.';
+      formError.style.display = 'block';
+      return;
     }
+    let url, method, payload;
+    if (isEditMode && editingTodoId) {
+      url = `${API_BASE}/todos/${editingTodoId}`;
+      method = 'PUT';
+      payload = { title, description, completed, dueDate: dueDate || null }; // null clears
+    } else {
+      url = `${API_BASE}/todos`;
+      method = 'POST';
+      payload = { title, description, completed: false };
+      if (dueDate) payload.dueDate = dueDate;
+    }
+    setLoading(true);
+    fetchWithAuth(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+      .then(async resp => {
+        if (resp.status === 400) {
+          const data = await resp.json().catch(() => ({}));
+          formError.textContent = data.error || 'Invalid input.';
+          formError.style.display = 'block';
+          fetchAndRenderTodos(); // restore the list; keep the modal open
+          return false;
+        }
+        if (!resp.ok) return true;
+        const contentType = resp.headers.get('content-type');
+        if (contentType && contentType.includes('application/json')) {
+          await resp.json();
+        }
+        return true;
+      })
+      .then(ok => {
+        if (!ok) return;
+        closeEditModal();
+        fetchAndRenderTodos();
+      })
+      .catch(err => { console.error(err); });
   };
   window.addEventListener('keydown', function(e) {
     const modal = document.getElementById('edit-modal');
@@ -483,7 +502,7 @@ function updateFilterSortFeedback() {
   }
   let msg = '';
   if (currentSearch) msg += `Search: "${currentSearch}"`;
-  if (currentFilter !== 'all') msg += (msg ? ' | ' : '') + `Filter: ${currentFilter.charAt(0).toUpperCase() + currentFilter.slice(1)}`;
+  if (currentFilter !== 'all') msg += (msg ? ' | ' : '') + `Filter: ${document.getElementById('filter-select').selectedOptions[0].text}`;
   if (currentSort) msg += (msg ? ' | ' : '') + `Sort: ${document.getElementById('sort-select').selectedOptions[0].text}`;
   feedback.textContent = msg;
   feedback.style.display = msg ? 'block' : 'none';

@@ -83,10 +83,32 @@ function getUserIdFromToken(req) {
   return sessions[auth] || null;
 }
 
+const DUE_DATE_ERROR = 'Invalid dueDate. Expected YYYY-MM-DD.';
+const DUE_SOON_DAYS = 7;
+
+function isBlankDueDate(dueDate) {
+  return dueDate === undefined || dueDate === null || dueDate === '';
+}
+
+// dueDate is optional; when present must be a real calendar date in YYYY-MM-DD form
+function isValidDueDate(dueDate) {
+  if (isBlankDueDate(dueDate)) return true;
+  if (typeof dueDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return false;
+  const ts = Date.parse(`${dueDate}T00:00:00Z`);
+  if (Number.isNaN(ts)) return false;
+  return new Date(ts).toISOString().slice(0, 10) === dueDate;
+}
+
+function formatLocalDate(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 function validateTodoInput(todo) {
   if (!todo.title || typeof todo.title !== 'string' || todo.title.trim() === '') return false;
   if (!todo.description || typeof todo.description !== 'string') return false;
   if (typeof todo.completed !== 'boolean') return false;
+  if (!isValidDueDate(todo.dueDate)) return false;
   return true;
 }
 
@@ -155,6 +177,21 @@ app.get('/todos', requireAuth, (req, res) => {
   }
   if (filter === 'completed') todos = todos.filter(t => t.completed);
   if (filter === 'active') todos = todos.filter(t => !t.completed);
+  if (filter === 'overdue' || filter === 'dueSoon') {
+    // Stored dueDate is a local calendar day (YYYY-MM-DD); compare as strings against local-day boundaries
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const todayStr = formatLocalDate(today);
+    const windowEnd = new Date(today);
+    windowEnd.setDate(windowEnd.getDate() + DUE_SOON_DAYS);
+    const windowEndStr = formatLocalDate(windowEnd);
+    todos = todos.filter(t => {
+      if (typeof t.dueDate !== 'string' || !t.dueDate) return false;
+      return filter === 'overdue'
+        ? t.dueDate < todayStr
+        : t.dueDate >= todayStr && t.dueDate <= windowEndStr;
+    });
+  }
   if (sort === 'title') todos = todos.sort((a, b) => a.title.localeCompare(b.title));
   if (sort === 'createdAt') todos = todos.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   if (sort === 'updatedAt') todos = todos.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
@@ -176,7 +213,10 @@ app.get('/todos/:id', requireAuth, (req, res) => {
 // POST /todos - Create a new todo item
 app.post('/todos', requireAuth, (req, res) => {
   const todos = readTodos();
-  const { title, description, completed } = req.body;
+  const { title, description, completed, dueDate } = req.body;
+  if (!isValidDueDate(dueDate)) {
+    return res.status(400).json({ error: DUE_DATE_ERROR });
+  }
   const newTodo = {
     id: todos.length > 0 ? todos[todos.length - 1].id + 1 : 1,
     userId: req.userId,
@@ -186,6 +226,7 @@ app.post('/todos', requireAuth, (req, res) => {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
+  if (!isBlankDueDate(dueDate)) newTodo.dueDate = dueDate;
   if (!validateTodoInput(newTodo)) {
     return res.status(400).json({ error: 'Invalid input' });
   }
@@ -199,7 +240,10 @@ app.put('/todos/:id', requireAuth, (req, res) => {
   const todos = readTodos();
   const todoIndex = todos.findIndex((data) => data.id == req.params.id && data.userId === req.userId);
   if (todoIndex !== -1) {
-    const { title, description, completed } = req.body;
+    const { title, description, completed, dueDate } = req.body;
+    if (!isValidDueDate(dueDate)) {
+      return res.status(400).json({ error: DUE_DATE_ERROR });
+    }
     const updatedTodo = {
       ...todos[todoIndex],
       title,
@@ -207,6 +251,12 @@ app.put('/todos/:id', requireAuth, (req, res) => {
       completed: !!completed,
       updatedAt: new Date().toISOString(),
     };
+    // null/'' clears the due date; undefined leaves it unchanged
+    if (dueDate === null || dueDate === '') {
+      delete updatedTodo.dueDate;
+    } else if (dueDate !== undefined) {
+      updatedTodo.dueDate = dueDate;
+    }
     if (!validateTodoInput(updatedTodo)) {
       return res.status(400).json({ error: 'Invalid input' });
     }
