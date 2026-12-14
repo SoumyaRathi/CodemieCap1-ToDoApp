@@ -84,7 +84,15 @@ function getUserIdFromToken(req) {
 }
 
 const DUE_DATE_ERROR = 'Invalid dueDate. Expected YYYY-MM-DD.';
-const DUE_SOON_DAYS = 7;
+const DEFAULT_DUE_SOON_DAYS = 7;
+
+// N for "Due soon": DUE_SOON_DAYS env var when it is a non-negative integer, otherwise 7 (no other config exists)
+function resolveDueSoonDays(raw) {
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw.trim())) return DEFAULT_DUE_SOON_DAYS;
+  const n = Number(raw.trim());
+  return Number.isSafeInteger(n) && n <= 3650 ? n : DEFAULT_DUE_SOON_DAYS;
+}
+const DUE_SOON_DAYS = resolveDueSoonDays(process.env.DUE_SOON_DAYS);
 
 function isBlankDueDate(dueDate) {
   return dueDate === undefined || dueDate === null || dueDate === '';
@@ -94,9 +102,10 @@ function isBlankDueDate(dueDate) {
 function isValidDueDate(dueDate) {
   if (isBlankDueDate(dueDate)) return true;
   if (typeof dueDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return false;
-  const ts = Date.parse(`${dueDate}T00:00:00Z`);
-  if (Number.isNaN(ts)) return false;
-  return new Date(ts).toISOString().slice(0, 10) === dueDate;
+  const [y, m, d] = dueDate.split('-').map(Number);
+  const local = new Date(y, m - 1, d);
+  local.setFullYear(y); // years 0-99 would otherwise map to 1900-1999
+  return local.getFullYear() === y && local.getMonth() === m - 1 && local.getDate() === d;
 }
 
 function formatLocalDate(date) {
