@@ -1,1 +1,5 @@
 node_modules
+
+qa/playwright-report/
+qa/playwright-results.json
+test-results/

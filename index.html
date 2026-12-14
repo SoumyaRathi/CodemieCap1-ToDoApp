@@ -30,6 +30,8 @@
         <option value="all">All</option>
         <option value="active">Active</option>
         <option value="completed">Completed</option>
+        <option value="dueSoon">Due soon</option>
+        <option value="overdue">Overdue</option>
       </select>
       <select id="sort-select">
         <option value="createdAt">Sort by Created</option>
@@ -59,6 +61,10 @@
           <textarea id="edit-desc" placeholder=" " required rows="3"></textarea>
           <label for="edit-desc">Description</label>
         </div>
+        <div class="input-field" id="due-date-field">
+          <input type="date" id="edit-dueDate" />
+          <label for="edit-dueDate">Due date</label>
+        </div>
         <div class="input-field" id="completed-checkbox-field" style="display:none;">
           <label for="edit-completed">Completed</label>
           <span class="toggle-switch">
@@ -66,6 +72,7 @@
             <span class="toggle-slider"></span>
           </span>
         </div>
+        <div id="todo-form-error" class="form-error" style="display:none;"></div>
         <div class="action-btn">
           <button id="save-edit-btn" type="submit">Save</button>
         </div>
