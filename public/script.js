@@ -442,6 +442,11 @@ document.addEventListener('DOMContentLoaded', function() {
         if (resp.ok || resp.status === 401) {
           clearAuth();
           showAuthModal(false);
+          if (resp.ok) {
+            const msg = document.getElementById('auth-error');
+            msg.textContent = 'Your account has been deleted.';
+            msg.style.display = 'block';
+          }
           return;
         }
         return resp.json().then(data => alert(data.error || 'Failed to delete account.'));
