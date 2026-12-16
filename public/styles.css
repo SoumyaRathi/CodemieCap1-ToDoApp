@@ -60,6 +60,15 @@ html, body {
 .icon-btn:hover {
   background: #e0e7ff;
 }
+#delete-account-btn {
+  color: #fff;
+  background: linear-gradient(135deg, #e5484d 0%, #c0262b 100%);
+  font-size: 0.95em;
+  font-weight: 600;
+}
+#delete-account-btn:hover {
+  background: linear-gradient(135deg, #c0262b 0%, #9d1b20 100%);
+}
 
 .main-content {
   margin-top: 80px;

@@ -70,6 +70,25 @@ function writeSessions(sessions) {
     return false;
   }
 }
+// Stage every file as <file>.tmp first, then rename into place, so a failed write never leaves truncated JSON
+function writeJsonFilesAtomically(entries) {
+  const staged = [];
+  try {
+    for (const { file, data } of entries) {
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+      staged.push({ file, tmp });
+    }
+    for (const { file, tmp } of staged) fs.renameSync(tmp, file);
+    return true;
+  } catch (err) {
+    console.error('Failed to write JSON files atomically:', err);
+    for (const { tmp } of staged) {
+      try { fs.unlinkSync(tmp); } catch (e) { /* already renamed or missing */ }
+    }
+    return false;
+  }
+}
 function hashPassword(password) {
   return crypto.createHash('sha256').update(password).digest('hex');
 }
@@ -172,9 +191,47 @@ app.post('/logout', (req, res) => {
 function requireAuth(req, res, next) {
   const userId = getUserIdFromToken(req);
   if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+  if (!readUsers().some(u => u.id === userId)) {
+    const sessions = readSessions();
+    delete sessions[req.headers['authorization']];
+    writeSessions(sessions);
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
   req.userId = userId;
   next();
 }
+
+// DELETE /account - Delete the authenticated user, their todos, and all their sessions
+app.delete('/account', requireAuth, (req, res) => {
+  const users = readUsers();
+  const todos = readTodos();
+  const sessions = readSessions();
+
+  const newUsers = users.filter(u => u.id !== req.userId);
+  const newTodos = todos.filter(t => t.userId !== req.userId);
+  const newSessions = {};
+  for (const [token, userId] of Object.entries(sessions)) {
+    if (userId !== req.userId) newSessions[token] = userId;
+  }
+
+  const userExisted = newUsers.length !== users.length;
+  const deletedTodosCount = todos.length - newTodos.length;
+  const revokedSessionsCount = Object.keys(sessions).length - Object.keys(newSessions).length;
+
+  // Sessions first, users last: a partial failure leaves a logged-out user who can simply retry
+  const ok = writeJsonFilesAtomically([
+    { file: SESSIONS_FILE, data: newSessions },
+    { file: TODOS_FILE, data: newTodos },
+    { file: USERS_FILE, data: newUsers },
+  ]);
+  if (!ok) return res.status(500).json({ error: 'Failed to delete account.' });
+
+  res.status(200).json({
+    message: userExisted ? 'Account deleted.' : 'Account already deleted.',
+    deletedTodosCount,
+    revokedSessionsCount,
+  });
+});
 
 // GET /todos - Retrieve all todo items, with optional search/filter/sort
 app.get('/todos', requireAuth, (req, res) => {

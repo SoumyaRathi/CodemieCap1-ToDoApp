@@ -173,6 +173,7 @@ function setAuth(token, name, email) {
   localStorage.setItem('name', name);
   localStorage.setItem('email', email);
   document.getElementById('logout-btn').style.display = '';
+  document.getElementById('delete-account-btn').style.display = '';
   document.getElementById('add-todo-btn').style.display = '';
   document.querySelector('.outputData').style.display = '';
   document.getElementById('user-info').textContent = `${name} (${email})`;
@@ -185,6 +186,7 @@ function showAuthButtons() {
   loginBtn.style.display = '';
   registerBtn.style.display = '';
   document.getElementById('logout-btn').style.display = 'none';
+  document.getElementById('delete-account-btn').style.display = 'none';
   document.getElementById('add-todo-btn').style.display = 'none';
   document.querySelector('.outputData').style.display = 'none';
   // Always attach listeners when showing
@@ -201,6 +203,7 @@ function hideAuthButtons() {
   document.getElementById('login-btn').style.display = 'none';
   document.getElementById('register-btn').style.display = 'none';
   document.getElementById('logout-btn').style.display = '';
+  document.getElementById('delete-account-btn').style.display = '';
   document.getElementById('add-todo-btn').style.display = '';
   document.querySelector('.outputData').style.display = '';
 }
@@ -431,6 +434,25 @@ document.addEventListener('DOMContentLoaded', function() {
         showAuthModal(false);
       });
   };
+  // Delete account
+  document.getElementById('delete-account-btn').addEventListener('click', function() {
+    if (!confirm('Delete your account? This permanently removes your account and all your todos. This cannot be undone.')) return;
+    fetchWithAuth(`${API_BASE}/account`, { method: 'DELETE' })
+      .then(resp => {
+        if (resp.ok || resp.status === 401) {
+          clearAuth();
+          showAuthModal(false);
+          if (resp.ok) {
+            const msg = document.getElementById('auth-error');
+            msg.textContent = 'Your account has been deleted.';
+            msg.style.display = 'block';
+          }
+          return;
+        }
+        return resp.json().then(data => alert(data.error || 'Failed to delete account.'));
+      })
+      .catch(() => alert('Network error. Account was not deleted.'));
+  });
   // Close auth modal on outside click
   window.onclick = function(event) {
     const modal = document.getElementById('edit-modal');
