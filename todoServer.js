@@ -191,6 +191,12 @@ app.post('/logout', (req, res) => {
 function requireAuth(req, res, next) {
   const userId = getUserIdFromToken(req);
   if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+  if (!readUsers().some(u => u.id === userId)) {
+    const sessions = readSessions();
+    delete sessions[req.headers['authorization']];
+    writeSessions(sessions);
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
   req.userId = userId;
   next();
 }

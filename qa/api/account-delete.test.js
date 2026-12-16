@@ -56,6 +56,18 @@ describe('CAP-20: DELETE /account', () => {
     await request(app).post('/login').send({ email, password: 'Passw0rd!' }).expect(401);
   });
 
+  test('token whose user no longer exists gets 401 and the token is revoked', async () => {
+    const email = `orphan-${Date.now()}@example.com`;
+    const token = await signupAndLogin(email);
+    const users = readJson(process.env.USERS_FILE).filter((u) => u.email !== email);
+    fs.writeFileSync(process.env.USERS_FILE, JSON.stringify(users, null, 2));
+    expect(readJson(process.env.SESSIONS_FILE)[token]).toBeDefined();
+
+    await request(app).get('/todos').set('Authorization', token).expect(401);
+    expect(readJson(process.env.SESSIONS_FILE)[token]).toBeUndefined();
+    await request(app).delete('/account').set('Authorization', token).expect(401);
+  });
+
   test('leaves no temp files behind', async () => {
     const token = await signupAndLogin(`del3-${Date.now()}@example.com`);
     await request(app).delete('/account').set('Authorization', token).expect(200);
