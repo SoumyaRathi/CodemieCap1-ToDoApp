@@ -1,153 +1,156 @@
 # ToDoApp - Implementation Plan
 
 ## 1. Overview
-Add an optional due date field to todos and introduce two due-based filters: "Due soon" and "Overdue". This will require updating the backend todo model and /todos filtering logic, plus updating the UI to capture, display, and filter by due dates.
+Implement a “Delete account” flow that lets an authenticated user permanently delete their account and all associated data (todos). The flow must include a confirmation step, backend validation and authorization, cascading deletion of user-owned resources, and a safe UX that logs the user out and redirects them appropriately.
 
 ## 2. Inputs & Traceability (Story key and URL)
-- Story key: CAP-17
-- Story title: Add todo due date field and "Due soon/Overdue" filters
-- Story URL: https://soumyarathi57.atlassian.net/browse/CAP-17
+- Story key: CAP-18
+- Story title: Delete account flow
+- Story URL: https://soumyarathi57.atlassian.net/browse/CAP-18
 
 ## 3. Planned File Edits (real repo paths only)
-- todoServer.js
+- server.js (or auth server file handling users/session; confirm actual filename)
+- todoServer.js (if todos are served from separate server/module; confirm actual filename)
 - public/script.js
 - index.html
 - public/styles.css
-- todos.json (seed/backward compatibility verification only; do not rewrite user data)
-- README.md (optional: document due date and filters)
+- users.json (or user storage file; ensure backward compatibility; do not rewrite user data)
+- todos.json (ensure user-owned todos are removed upon account deletion; do not rewrite unrelated user data)
+- README.md (optional: document delete account behavior)
 
 ## 4. Work Breakdown (outcome mapped to real files)
 
-### 4.1 Backend: dueDate persistence + validation
-Outcome: Todos support an optional dueDate that is stored and returned via API.
-- todoServer.js
-  - Extend todo schema to include dueDate (optional)
-  - Update validateTodoInput to allow optional dueDate and reject invalid values
-  - POST /todos: accept dueDate from request body and persist it
-  - PUT /todos/:id: accept dueDate updates, including clearing/removing it
+### 4.1 Backend: Delete account endpoint + authorization
+Outcome: Provide a protected endpoint that deletes the currently logged-in user.
+- server.js (or auth server file)
+  - Add `DELETE /account` endpoint (or `DELETE /users/me`)
+  - Authenticate request via existing session/cookie/JWT middleware
+  - Ensure the endpoint deletes only the authenticated user (no userId in body/query)
+  - Return a clear response:
+    - 204 No Content on success (preferred) or 200 with JSON message
+    - 401 if not authenticated
+  - Invalidate the user session after deletion:
+    - Clear cookie / destroy session store entry
 
-### 4.2 Backend: dueSoon / overdue filters
-Outcome: /todos supports filter=dueSoon and filter=overdue.
-- todoServer.js
-  - Extend GET /todos filter logic:
-    - filter=overdue: dueDate strictly before today (excludes due today)
-    - filter=dueSoon: dueDate from today through next N days inclusive
-  - Ensure due-based filters exclude todos with no dueDate
-  - Keep existing filter values (all/active/completed) and sort behavior working
+### 4.2 Backend: Cascade delete user-owned todos
+Outcome: All todos belonging to the user are deleted along with the account.
+- todoServer.js (or wherever todos are persisted)
+  - Ensure todo objects have a user ownership field (e.g., `userId`, `username`, or similar). If missing, align with existing auth model.
+  - Implement a reusable function to delete all todos for a given user identifier
+  - `DELETE /account` should:
+    - Delete user record from users store
+    - Delete all related todos from todos store
+    - Persist both stores safely
+  - Ensure this is atomic-ish for file-based storage:
+    - Write updated JSON deterministically
+    - Prefer writing users + todos sequentially and handle failures gracefully
 
-### 4.3 Frontend: due date input + rendering
-Outcome: User can set/edit/clear due date and see it on the todo card.
+### 4.3 Backend: Validation, safety, and idempotency
+Outcome: The endpoint behaves safely with clear errors and no partial states.
+- server.js / todoServer.js
+  - If user is not found (e.g., already deleted), return 404 or treat as success only if already logged out (decide and document)
+  - If file write fails, return 500 and do not clear session unless deletion succeeded
+  - Reject attempts without authentication (401)
+  - Log server-side errors with enough context (but avoid logging secrets)
+
+### 4.4 Frontend: Delete account UI entry point
+Outcome: User can initiate delete account from the UI.
 - index.html
-  - Add due date field to Add/Edit modal (input type=date)
-- public/script.js
-  - openCreateModal: clear due date input
-  - openEditModal: populate due date input from todo.dueDate
-  - todo-form submit: include dueDate in POST/PUT payload; allow clearing
-  - renderTodos: display due date (and optionally a "Due soon"/"Overdue" label for visibility)
+  - Add a “Delete account” button/link in an appropriate authenticated-only area (e.g., profile/menu/settings section)
+  - Add a confirmation modal (separate from todo modal) with:
+    - Warning copy: irreversible, deletes todos
+    - Confirmation input (optional but recommended): type `DELETE` or the username
+    - Confirm and Cancel buttons
 - public/styles.css
-  - Style due date field in modal and due date text/badge on cards
+  - Style the delete account button as destructive
+  - Style modal warning state (e.g., red header/border)
+  - Ensure accessibility (focus states, readable contrast)
 
-### 4.4 Frontend: filter UI
-Outcome: User can select Due soon and Overdue filters from the existing filter dropdown.
-- index.html
-  - Add filter select options: Due soon (value dueSoon), Overdue (value overdue)
+### 4.5 Frontend: Delete account request + logout/redirect
+Outcome: Deleting account calls API, handles errors, and resets UI state.
 - public/script.js
-  - Confirm currentFilter is sent as filter query param (already implemented); ensure new values pass through
+  - Wire “Delete account” button to open the delete modal
+  - Validate the confirmation input client-side (if implemented)
+  - On confirm:
+    - Call `fetch('/account', { method: 'DELETE' })` (or the chosen route)
+    - Handle responses:
+      - Success: clear local UI state (todos list, user info), close modal
+      - Redirect to login/home screen; or reload the page to ensure clean state
+      - If there is an explicit logout endpoint, either call it or rely on server session invalidation
+    - Error handling:
+      - 401: redirect to login
+      - 500: display error message in modal
+  - Ensure pending state:
+    - Disable confirm button while request is in flight
+    - Prevent double-submissions
 
-### 4.5 Documentation / regression checks
-Outcome: Feature and semantics are documented; old data still works.
-- README.md
-  - Document dueDate field and the two new filters
-- todos.json
-  - Verify existing todos without dueDate still render and are excluded from due-based filters
+### 4.6 Regression & compatibility checks
+Outcome: Existing functionality remains intact.
+- Ensure:
+  - Creating/editing/toggling/deleting todos still works for non-deleted accounts
+  - Logging in/out still works
+  - After account deletion:
+    - User cannot access protected endpoints
+    - Todos are not returned for deleted user
+  - Existing JSON files remain readable; no schema-breaking changes
 
 ## 5. Implementation Sequence
-1. Backend: define dueDate contract
-   - Decide on dueDate representation:
-     - UI input type=date yields YYYY-MM-DD
-     - Normalize and store as an ISO date string or ISO timestamp
-   - Ensure backwards compatibility: dueDate optional
-2. Backend: validation updates
-   - Update validateTodoInput to accept optional dueDate
-   - Validation rules:
-     - dueDate absent/empty/null -> ok
-     - dueDate present -> must parse to a valid date (reject NaN)
-3. Backend: persist dueDate
-   - POST /todos: accept and store dueDate
-   - PUT /todos/:id: accept and store dueDate; allow clearing
-4. Backend: implement due filters
-   - Introduce helper(s) to compute start-of-today boundaries
-   - Implement:
-     - overdue: dueDate < startOfToday
-     - dueSoon: startOfToday <= dueDate <= startOfToday + N days
-   - Ensure todos with no dueDate are excluded
-5. Frontend: add modal field
-   - Add due date input to index.html modal
-   - Wire openCreateModal/openEditModal to set the input value
-6. Frontend: send dueDate in requests
-   - Include dueDate in JSON payload for POST and PUT
-   - If input is blank: send null or omit field (but ensure PUT can clear)
-7. Frontend: render due date on cards
-   - Display due date consistently (e.g., "Due: YYYY-MM-DD")
-8. Frontend: add filter options
-   - Add Due soon and Overdue options to filter dropdown
-9. Docs update (optional)
+1. Confirm current auth/session model and where user identity is stored (server.js vs todoServer.js).
+2. Define the delete-account API route and response contract.
+3. Implement backend deletion:
+   - Delete user record
+   - Delete all user-owned todos
+   - Persist changes
+   - Destroy session / clear auth cookie
+4. Add frontend UI:
+   - Delete account button entry point
+   - Confirmation modal with irreversible warning
+5. Wire frontend logic to call the endpoint, handle success/errors, and reset/redirect.
+6. Add/update docs (optional).
 
 ## 6. QA Sequence
-1. Login and open the Add To-Do modal.
-2. Create a todo with due date = today.
-   - Verify it displays due date.
-   - Verify it appears under filter "Due soon".
-3. Create a todo with due date = yesterday.
-   - Verify it appears under filter "Overdue".
-   - Verify it does not appear under "Due soon".
-4. Create a todo with due date within the "Due soon" window (today + k days, 0 <= k <= N).
-   - Verify it appears in "Due soon".
-5. Create a todo with due date beyond the window.
-   - Verify it is excluded from "Due soon".
-6. Create a todo with no due date.
-   - Verify it appears in All/Active/Completed.
-   - Verify it is excluded from Due soon and Overdue.
-7. Edit an existing todo to change the due date.
-   - Verify persistence after refresh.
-8. Edit an existing todo to clear the due date.
-   - Verify it is removed from due-based filters.
-9. Negative test: submit invalid dueDate payload (via devtools) and confirm server returns 400 and UI surfaces validation feedback.
-10. Regression: search, sort, toggle completion, delete continue working.
+1. Login as a user with multiple todos.
+2. Open Delete account modal and cancel.
+   - Verify no changes.
+3. Confirm deletion with correct confirmation input (if required).
+   - Verify account is deleted.
+   - Verify todos are deleted.
+   - Verify user is logged out and redirected to login/home.
+4. Refresh the page.
+   - Verify the user is not logged in.
+5. Attempt to login with deleted credentials.
+   - Verify login fails (expected behavior per existing auth rules).
+6. Verify API access:
+   - `GET /todos` returns 401/empty appropriately when not authenticated.
+7. Negative tests:
+   - Attempt `DELETE /account` without being logged in => 401.
+   - Simulate server failure (file permission / write error) => UI shows error; session not cleared if deletion failed.
+8. Regression:
+   - Another user’s account and todos remain unaffected.
 
 ## 7. Risks / Mitigations
-- Risk: Date comparisons behave unexpectedly due to timezone differences.
-  - Mitigation: Compare using start-of-day boundaries (today at 00:00) in a single chosen timezone (documented).
-- Risk: Existing todos.json entries without dueDate break validation.
-  - Mitigation: dueDate remains optional; validateTodoInput must not require it.
-- Risk: Single filter param cannot combine due filters with active/completed.
-  - Mitigation: Implement dueSoon/overdue as additional values of the existing filter param. If later needed, introduce a separate query param (out of scope for CAP-17).
+- Risk: Partial deletion (user deleted but todos remain, or vice versa) due to file write errors.
+  - Mitigation: Perform operations in a controlled order, only clear session on full success, and handle errors robustly.
+- Risk: Missing ownership field on todos prevents correct cascade deletion.
+  - Mitigation: Align with existing auth model; if ownership is implicit, formalize it minimally and maintain backward compatibility.
+- Risk: UI state inconsistencies after deletion (stale todos displayed).
+  - Mitigation: Clear in-memory state and force reload/redirect on success.
+- Risk: Users accidentally delete accounts.
+  - Mitigation: Strong confirmation modal, destructive styling, optional typed confirmation.
 
 ## 8. Acceptance Criteria (Gherkin) mapping
-- Create a todo with a due date and persist/display it
-  - todoServer.js (POST /todos), public/script.js (create payload + render), index.html (input)
-- Edit a todo to update its due date and persist/display the change
-  - todoServer.js (PUT /todos/:id), public/script.js (edit modal + update payload)
-- Clear/remove an existing due date from a todo
-  - todoServer.js (PUT /todos/:id supports null/empty), public/script.js (submit blank)
-- "Overdue" filter shows only todos with due date before today
-  - todoServer.js (GET /todos filter=overdue)
-- "Overdue" filter excludes todos due today
-  - todoServer.js (boundary logic: dueDate < startOfToday)
-- "Due soon" filter shows todos due today through next N days (inclusive)
-  - todoServer.js (GET /todos filter=dueSoon; inclusive range)
-- "Due soon" filter excludes todos due after the window
-  - todoServer.js
-- Due-based filters exclude todos with no due date
-  - todoServer.js (filter predicate checks dueDate exists)
-- Invalid due date input is rejected with validation feedback
-  - todoServer.js (validation + 400), public/script.js (surface error in modal)
-- Completed todos inclusion in due-based filters follows existing filter behavior consistently
-  - todoServer.js (document and implement consistent rule), index.html/public/script.js (align UI expectation)
+- Delete account removes the user and all their todos
+  - server.js (DELETE /account), todoServer.js (cascade delete), persistence to JSON
+- Delete account requires authentication
+  - server.js middleware/route protection
+- Delete account logs the user out
+  - server.js session invalidation + frontend redirect
+- UI provides clear confirmation and warning
+  - index.html modal + public/styles.css styling
+- Errors are surfaced to the user
+  - public/script.js error handling and messaging
 
 ## 9. Handoff Summary
-- Backend: Add optional dueDate to todo objects and persist it to todos.json.
-- Backend: Add new /todos filter values: dueSoon and overdue.
-- Frontend: Add due date field to Add/Edit modal, include dueDate in create/update calls, and display due date on cards.
-- Frontend: Add filter dropdown options for Due soon and Overdue.
-- Ensure existing todos without dueDate remain functional and are excluded from due-based filters.
+- Backend: Add protected `DELETE /account` (or `DELETE /users/me`) to delete the authenticated user, invalidate session, and cascade delete all user-owned todos.
+- Frontend: Add a destructive “Delete account” entry point with a confirmation modal, call the delete endpoint, and on success clear UI state and redirect/log out.
+- Data integrity: Ensure user deletion does not affect other users and that todos are removed only for the deleted account, preserving backward compatibility for existing JSON data.
